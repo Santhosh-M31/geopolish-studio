@@ -10,51 +10,329 @@
      task when the runtime has moved past it. -->
 <meta name="fused-api-version" content="1" />
 <meta name="fused-app-id" content="geopolish-studio-0fefb1cb" />
-<title>New app</title>
+<title>GEOPolish Studio</title>
 <style>
-  /* --fused-* come from the shell (colour preset + light/dark); the literals are
-     the standalone fallbacks. See the fused-render-theming skill. */
-  :root       { color-scheme: dark;  --bg: var(--fused-bg, #101318); --text: var(--fused-fg, #dce2ea); --muted: var(--fused-fg-muted, #9aa0a6); --line: var(--fused-border, #2a303a); }
-  :root[data-theme="light"]
-              { color-scheme: light; --bg: var(--fused-bg, #f7f8fa); --text: var(--fused-fg, #1a1f27); --muted: var(--fused-fg-muted, #5f6672); --line: var(--fused-border, #d8dce3); }
+  /* --fused-* come from the shell (colour preset + light/dark); the literals are the standalone
+     fallbacks. Every colour below is one of these tokens (fused-render-theming). */
+  :root {
+    color-scheme: dark;
+    --bg: var(--fused-bg, #101318); --alt: var(--fused-bg-alt, #161a21); --panel: var(--fused-bg-panel, #1a1f27);
+    --text: var(--fused-fg, #dce2ea); --muted: var(--fused-fg-muted, #9aa0a6); --faint: var(--fused-fg-faint, #6b7280);
+    --line: var(--fused-border, #2a303a); --sel: var(--fused-sel, #232a35);
+    --accent: var(--fused-accent, #4c8dff); --on-accent: var(--fused-on-accent, #ffffff);
+    --error: var(--fused-error, #f0616d); --success: var(--fused-success, #3fb97c); --warning: var(--fused-warning, #e0a63a);
+    --c-before: #5b9dff; --c-after: #ffa531; --c-flag: #ff4f7b; --eye: #1b1b1b; --shadow: rgba(0, 0, 0, .45);
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: var(--fused-bg, #f7f8fa); --alt: var(--fused-bg-alt, #eef0f4); --panel: var(--fused-bg-panel, #ffffff);
+    --text: var(--fused-fg, #1a1f27); --muted: var(--fused-fg-muted, #5f6672); --faint: var(--fused-fg-faint, #8b929e);
+    --line: var(--fused-border, #d8dce3); --sel: var(--fused-sel, #e4e9f2);
+    --accent: var(--fused-accent, #2563eb); --on-accent: var(--fused-on-accent, #ffffff);
+    --error: var(--fused-error, #c62f3b); --success: var(--fused-success, #1f8a55); --warning: var(--fused-warning, #a86a00);
+    --c-before: #1d5fd1; --c-after: #c75a00; --c-flag: #c81e4b; --eye: #1b1b1b; --shadow: rgba(20, 30, 50, .16);
+  }
   * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    font-size: 14px;
-    color: var(--text);
-    background: var(--bg);
-  }
-  main { max-width: 640px; margin: 0 auto; padding: 48px 24px; }
-  h1 { font-size: 18px; margin: 0 0 12px; }
-  p  { color: var(--muted); line-height: 1.5; }
-  code {
-    font-family: ui-monospace, Menlo, Consolas, monospace;
-    font-size: 12px;
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    padding: 1px 5px;
-  }
+  html, body { height: 100%; }
+  body { margin: 0; font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+         color: var(--text); background: var(--bg); overflow: hidden; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  [hidden] { display: none !important; }
+  .app { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100vh; }
+  .top { display: flex; align-items: center; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .top h1 { font-size: 15px; margin: 0; font-weight: 650; display: flex; align-items: center; gap: 8px; }
+  .top h1 img { width: 22px; height: 22px; }
+  .grow { flex: 1; }
+  .cols { display: grid; grid-template-columns: 236px minmax(0, 1fr) 390px; min-height: 0; }
+  .cols.nobot { grid-template-columns: 236px minmax(0, 1fr); }
+  @media (max-width: 1180px) { .cols { grid-template-columns: 190px minmax(0, 1fr) 330px; } }
+
+  .btn { border: 1px solid var(--line); background: var(--panel); border-radius: 7px; padding: 5px 11px; cursor: pointer; white-space: nowrap; text-decoration: none; color: var(--text); display: inline-flex; align-items: center; gap: 6px; }
+  .btn:hover { background: var(--sel); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .btn.primary:hover { filter: brightness(1.08); background: var(--accent); }
+  .btn.small { padding: 2px 8px; font-size: 12px; }
+  .btn.danger { border-color: var(--error); color: var(--error); }
+  .chip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; font-size: 11.5px; color: var(--muted); background: var(--alt); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+  .st-idle .dot, .st-done .dot { background: var(--success); }
+  .st-running .dot, .dot.run { background: var(--accent); animation: pulse 1.1s infinite; }
+  .st-waiting .dot, .st-paused .dot, .st-stopped .dot { background: var(--warning); }
+  .st-error .dot, .st-missing .dot { background: var(--error); }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .muted { color: var(--muted); } .faint { color: var(--faint); } .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
+
+  /* history */
+  .side { border-right: 1px solid var(--line); background: var(--alt); display: flex; flex-direction: column; min-height: 0; }
+  .side header { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 6px; }
+  .side h2, .sec h2 { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0; font-weight: 650; }
+  .jobs { overflow: auto; padding: 4px 8px 12px; display: flex; flex-direction: column; gap: 4px; }
+  .job { border: 1px solid transparent; border-radius: 8px; padding: 7px 8px; cursor: pointer; text-align: left; background: none; width: 100%; }
+  .job:hover { background: var(--sel); }
+  .job.on { background: var(--panel); border-color: var(--line); }
+  .job .t { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .job .d { font-size: 11.5px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+  .job .s { font-size: 11.5px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
+  .hint { padding: 8px; color: var(--muted); }
+
+  /* main */
+  .main { overflow: auto; padding: 14px 18px 40px; min-width: 0; }
+  .sec { margin-bottom: 18px; }
+  .sec > header { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+  .card { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+  .drop { border: 1.5px dashed var(--line); border-radius: 12px; padding: 26px 16px; text-align: center; background: var(--panel); transition: border-color .12s, background .12s; }
+  .drop .pick { margin-top: 12px; }
+  .drop.compact { padding: 10px 14px; display: flex; align-items: center; gap: 12px; text-align: left; }
+  .drop.compact .pick { margin-top: 0; }
+  .drop.over { border-color: var(--accent); background: var(--sel); }
+  .drop b { font-size: 14px; }
+  .banner { border: 1px solid var(--line); border-left: 4px solid var(--warning); border-radius: 8px; padding: 8px 12px; background: var(--panel); margin-bottom: 8px; }
+  .banner.err { border-left-color: var(--error); }
+  .banner.info { border-left-color: var(--accent); }
+  .banner ul { margin: 4px 0 0; padding-left: 18px; }
+  .layers { display: grid; gap: 8px; }
+  .layer { padding: 9px 12px; }
+  .layer .hd { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .layer .hd b { font-size: 13px; overflow-wrap: anywhere; }
+  .layer dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 6px 0 0; }
+  .layer dt { color: var(--muted); } .layer dd { margin: 0; overflow-wrap: anywhere; }
+  .layer .cols-list, .layer .why { color: var(--muted); }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; vertical-align: -1px; }
+  .sw-before { background: var(--c-before); } .sw-after { background: var(--c-after); } .sw-flag { background: var(--c-flag); }
+  .mapwrap { position: relative; height: 380px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--alt); }
+  #map { position: absolute; inset: 0; }
+  .maptools { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .maptools label, .sat { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; }
+  .mapnote { position: absolute; left: 8px; bottom: 6px; font-size: 11px; color: var(--muted); background: color-mix(in srgb, var(--panel) 85%, transparent); padding: 1px 6px; border-radius: 5px; pointer-events: none; }
+  .presets { display: flex; gap: 8px; flex-wrap: wrap; }
+  .report { padding: 12px 16px; overflow-x: auto; }
+  .sub { color: var(--muted); margin: 10px 0 4px; }
+  .files { display: grid; gap: 4px; padding: 8px 12px; }
+  .file { display: flex; align-items: center; gap: 10px; }
+  .file .n { flex: 1; overflow-wrap: anywhere; }
+  .tablewrap { max-height: 300px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+  table.grid { border-collapse: collapse; width: 100%; font-size: 12px; }
+  table.grid th { position: sticky; top: 0; background: var(--alt); text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  table.grid td { padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; max-width: 320px; overflow-wrap: anywhere; }
+  table.grid tr.zoom { cursor: pointer; } table.grid tr.zoom:hover td { background: var(--sel); }
+  table.grid tr.sel td { background: var(--sel); }
+  .reply { display: flex; gap: 8px; margin-top: 10px; }
+  .reply input { flex: 1; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 7px 10px; }
+
+  /* markdown */
+  .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
+  .md h1 { font-size: 17px; } .md h2 { font-size: 15px; } .md h3 { font-size: 13.5px; }
+  .md p, .md ul, .md ol, .md table, .md pre { margin: 0 0 8px; }
+  .md ul, .md ol { padding-left: 20px; }
+  .md code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; background: var(--alt); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  .md pre { background: var(--alt); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; overflow-x: auto; }
+  .md pre code { border: 0; padding: 0; background: none; }
+  .md table { border-collapse: collapse; display: block; overflow-x: auto; max-width: 100%; }
+  .md th, .md td { border: 1px solid var(--line); padding: 3px 8px; text-align: left; }
+  .md th { background: var(--alt); }
+  .md a { color: var(--accent); }
+  .md blockquote { margin: 0 0 8px; padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); }
+
+  /* chat */
+  .chat { border-left: 1px solid var(--line); background: var(--alt); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  .chat > header { display: flex; align-items: center; gap: 9px; padding: 9px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .face { width: 30px; height: 30px; flex: none; }
+  .face .eye { fill: var(--eye); }
+  .who { min-width: 0; flex: 1; }
+  .who b { display: block; } .who span { font-size: 11.5px; color: var(--muted); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chatnote { padding: 7px 12px; border-bottom: 1px solid var(--line); font-size: 12px; background: color-mix(in srgb, var(--warning) 14%, var(--panel)); }
+  .chatnote a, .bubble.warn a, .mode a, .setup a { color: var(--accent); cursor: pointer; text-decoration: underline; }
+  .msgs { flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 9px; min-height: 0; }
+  .msgs .empty { margin: auto; text-align: center; max-width: 250px; color: var(--muted); }
+  .msgs .sys { align-self: center; font-size: 11.5px; text-align: center; color: var(--muted); }
+  .msg { max-width: 92%; display: flex; flex-direction: column; gap: 3px; }
+  .msg.user { align-self: flex-end; align-items: flex-end; }
+  .msg.bot { align-self: flex-start; align-items: flex-start; }
+  .bubble { border-radius: 13px; padding: 7px 11px; overflow-wrap: anywhere; max-width: 100%; }
+  .user .bubble { background: var(--accent); color: var(--on-accent); border-bottom-right-radius: 4px; white-space: pre-wrap; }
+  .bot .bubble { background: var(--panel); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+  .bot .bubble.warn { background: color-mix(in srgb, var(--warning) 20%, var(--panel)); border: 1px solid var(--warning); color: var(--text); }
+  .bot .bubble.fail { border-color: var(--error); }
+  .msg .meta { font-size: 11px; color: var(--faint); padding: 0 4px; }
+  .attach { display: flex; flex-wrap: wrap; gap: 4px; }
+  .live { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 8px; padding: 0 4px; max-width: 100%; }
+  .live .txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+  .typing { display: inline-flex; gap: 3px; } .typing i { width: 5px; height: 5px; border-radius: 50%; background: var(--muted); animation: pulse 1s infinite; } .typing i:nth-child(2) { animation-delay: .2s; } .typing i:nth-child(3) { animation-delay: .4s; }
+  details.act { font-size: 12px; color: var(--muted); padding: 0 4px; max-width: 100%; }
+  details.act summary { cursor: pointer; }
+  details.act ol { margin: 4px 0 0; padding-left: 18px; max-height: 190px; overflow: auto; }
+  details.act li.note { color: var(--text); }
+  .opts { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0; }
+  .composer { border-top: 1px solid var(--line); padding: 8px 10px 10px; background: var(--panel); }
+  .composer .presets { margin-bottom: 7px; gap: 5px; }
+  .composer .row { display: flex; gap: 6px; align-items: flex-end; }
+  .composer textarea { flex: 1; resize: none; min-height: 36px; max-height: 150px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); padding: 8px 10px; outline: none; }
+  .composer textarea:focus { border-color: var(--accent); }
+  .chat.over .composer { outline: 2px dashed var(--accent); outline-offset: -4px; }
+  .iconbtn { width: 34px; height: 34px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .iconbtn:hover { background: var(--sel); } .iconbtn:disabled { opacity: .5; cursor: default; }
+  .iconbtn svg { width: 17px; height: 17px; }
+  .pending { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+  .pending:empty { display: none; }
+  .pending .chip button { border: 0; background: none; cursor: pointer; color: var(--muted); padding: 0 0 0 2px; }
+  .mode { font-size: 11.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+  .mode select { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 1px 4px; font-size: 11.5px; }
+
+  /* overlays */
+  .setup { position: fixed; inset: 0; background: var(--bg); display: flex; align-items: center; justify-content: center; z-index: 30; padding: 24px; }
+  .setup .box { max-width: 460px; text-align: center; padding: 28px 26px; }
+  .setup img { width: 54px; height: 54px; }
+  .setup h2 { font-size: 17px; margin: 12px 0 6px; }
+  .setup p { color: var(--muted); margin: 0 0 14px; }
+  .setup p.skip { margin: 14px 0 0; }
+  .toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--error); border-radius: 8px; padding: 8px 14px; box-shadow: 0 8px 26px var(--shadow); z-index: 40; max-width: 70vw; }
+  .toast.ok { border-left-color: var(--success); }
+  .placeholder { height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--muted); }
+  .placeholder img { width: 56px; height: 56px; }
+
+  .maplibregl-popup-content { background: var(--panel) !important; color: var(--text); border: 1px solid var(--line); border-radius: 9px !important; padding: 9px 11px !important; max-height: 260px; overflow: auto; font: inherit; font-size: 12px; box-shadow: 0 8px 26px var(--shadow) !important; }
+  .maplibregl-popup-tip { display: none; }
+  .maplibregl-popup-close-button { color: var(--muted); font-size: 16px; }
+  .pop b { display: block; margin-bottom: 4px; padding-right: 14px; }
+  .pop table { border-collapse: collapse; }
+  .pop td { padding: 1px 10px 1px 0; vertical-align: top; overflow-wrap: anywhere; }
+  .pop td:first-child { color: var(--muted); white-space: nowrap; }
+  .maplibregl-ctrl-group { background: var(--panel) !important; }
+  .maplibregl-ctrl-group button + button { border-top-color: var(--line) !important; }
+  :root:not([data-theme="light"]) .maplibregl-ctrl-icon { filter: invert(1); }
+  .maplibregl-ctrl-scale { background: color-mix(in srgb, var(--panel) 80%, transparent) !important; color: var(--text) !important; border-color: var(--muted) !important; }
 </style>
 </head>
 <body>
-  <!-- This is the app's entry view. The shell injects the `fused` runtime
-       (params, runPython, readFile, …) — no <script src> or network needed.
-       Replace everything below; see CLAUDE.md and .claude/skills/ for the
-       full authoring contract. -->
-  <main>
-    <h1>New fused-render app</h1>
-    <p>
-      Edit <code>index.html</code> to build this app. Put view state in
-      <code>fused.params</code> (it syncs to the URL), and compute with
-      <code>fused.runPython("./file.py", { ... })</code>.
-    </p>
-  </main>
-  <script>
-    // Params are the state; controls write params; onChange re-renders.
-    function draw() {}
-    fused.params.onChange(draw);
-    draw();
-  </script>
+<div id="placeholder" class="placeholder" hidden><img alt="" id="phIcon" /><b>GEOPolish Studio</b><span>Drop geodata, let GEOPolish check and clean it.</span></div>
+
+<div id="app" class="app" hidden>
+  <div class="top">
+    <h1><img alt="" id="topIcon" />GEOPolish Studio</h1>
+    <span class="grow"></span>
+    <span id="hostedNote" class="chip" hidden>This app needs Fused running locally. The GEOPolish parts are hidden here.</span>
+    <span id="expertPill" class="chip st-idle" hidden><span class="dot"></span><span id="expertPillText">GEOPolish</span></span>
+    <button id="startBtn" class="btn primary" hidden>Start GEOPolish</button>
+  </div>
+  <div id="cols" class="cols">
+    <aside class="side">
+      <header><h2>History</h2><button id="newJobBtn" class="btn small">New job</button></header>
+      <div id="jobs" class="jobs"></div>
+    </aside>
+
+    <main class="main" id="main">
+      <section class="sec">
+        <div id="drop" class="drop">
+          <div><b id="dropTitle">Drop geodata here</b>
+            <div class="muted" id="dropSub">GeoJSON, GeoPackage, Shapefile (all its parts, or a .zip), KML/KMZ, GPX, CSV with coordinates, GeoParquet, ZIP.<br />Files are copied byte for byte into a new job folder and never changed.</div></div>
+          <span class="grow"></span>
+          <button id="pickBtn" class="btn pick">Choose files…</button>
+          <input id="pick" type="file" multiple hidden />
+        </div>
+        <div id="uploadMsg" class="banner info" hidden></div>
+      </section>
+
+      <div id="jobView" hidden>
+        <section class="sec">
+          <header><h2>Job</h2><span id="jobId" class="mono"></span><span id="jobStatus" class="chip"><span class="dot"></span><span></span></span><span class="grow"></span><span id="jobFiles" class="muted"></span></header>
+          <div id="warnings"></div>
+        </section>
+
+        <section class="sec">
+          <header><h2>Quick look</h2><span class="muted">local, no bot, nothing leaves this machine</span><span class="grow"></span><button id="relookBtn" class="btn small">Run again</button></header>
+          <div id="lookState" class="muted"></div>
+          <div id="layers" class="layers"></div>
+        </section>
+
+        <section class="sec">
+          <header><h2>Map</h2>
+            <div class="maptools">
+              <label><input type="checkbox" id="tgBefore" checked /><span class="swatch sw-before"></span> Original</label>
+              <label id="tgAfterWrap" hidden><input type="checkbox" id="tgAfter" checked /><span class="swatch sw-after"></span> Cleaned or suggested</label>
+              <label id="tgFlagWrap" hidden><input type="checkbox" id="tgFlag" checked /><span class="swatch sw-flag"></span> Flagged</label>
+            </div>
+            <span class="grow"></span>
+            <label class="muted sat" title="Off by default: the tile server sees which area you look at."><input type="checkbox" id="tgSat" /> Satellite basemap</label>
+            <button id="fitBtn" class="btn small">Fit</button>
+          </header>
+          <div class="mapwrap"><div id="map"></div><div id="mapNote" class="mapnote">Plain background. No outside requests.</div></div>
+        </section>
+
+        <section class="sec" id="askSec">
+          <header><h2>Ask GEOPolish</h2><span class="muted">a preset drops its text into the chat box on the right</span></header>
+          <div class="presets" id="presetsMain"></div>
+        </section>
+
+        <section class="sec" id="resultsSec">
+          <header><h2>Results</h2><span id="resultsNote" class="muted"></span><span class="grow"></span><button id="refreshResultsBtn" class="btn small">Refresh</button></header>
+          <div id="reportBox" class="card report" hidden></div>
+          <div id="outputsBox" hidden>
+            <div class="sub">Files in output/</div>
+            <div id="outputs" class="card files"></div>
+          </div>
+          <div id="afterBox" hidden>
+            <div class="sub"><span class="swatch sw-after"></span> Cleaned or suggested layers</div>
+            <div id="afterLayers" class="layers"></div>
+          </div>
+          <div id="issuesBox" hidden>
+            <div class="sub"><span class="swatch sw-flag"></span> <span id="issuesTitle">Flagged rows</span> · click a row to zoom the map to it</div>
+            <div class="tablewrap"><table class="grid" id="issues"></table></div>
+          </div>
+          <div class="reply" id="replyRow" hidden><input id="replyInput" placeholder='Reply to GEOPolish, for example "apply 1 and 3"' /><button id="replyBtn" class="btn primary">Reply</button></div>
+        </section>
+      </div>
+    </main>
+
+    <aside class="chat" id="chat">
+      <header>
+        <span class="face" id="face"></span>
+        <div class="who"><b id="botName">GEOPolish</b><span id="botStatus">not started</span></div>
+        <button id="stopBtn" class="btn small danger" hidden>Stop</button>
+      </header>
+      <div id="chatNote" class="chatnote" hidden></div>
+      <div id="msgs" class="msgs"></div>
+      <div class="composer">
+        <div class="presets" id="presetsChat"></div>
+        <div id="pending" class="pending"></div>
+        <div class="row">
+          <button id="clipBtn" class="iconbtn" title="Add files: geodata goes into the job's input/ folder, screenshots into attachments/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg></button>
+          <input id="clip" type="file" multiple hidden />
+          <textarea id="box" rows="1" placeholder="Message GEOPolish…" title="Enter sends, Shift+Enter adds a line"></textarea>
+          <button id="sendBtn" class="iconbtn" title="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg></button>
+        </div>
+        <div class="mode"><span>Approvals:</span>
+          <select id="modeSel">
+            <option value="default">ask me before risky steps</option>
+            <option value="auto">run without asking</option>
+          </select>
+          <span class="grow"></span><a id="newConvBtn" title="Start a fresh GEOPolish task for this job on your next message">New conversation</a>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<div id="setup" class="setup" hidden>
+  <div class="card box">
+    <img alt="" id="setupIcon" />
+    <h2>GEOPolish isn't installed on this machine.</h2>
+    <p>Import it from the Bots page, then click Retry.</p>
+    <button id="retryBtn" class="btn primary">Retry</button>
+    <p class="skip"><a id="skipSetup">Continue without GEOPolish (drop zone and quick look only)</a></p>
+  </div>
+</div>
+<div id="toast" class="toast" hidden></div>
+
+<script>
+  // The page is served from /render, not from its own folder, so a plain <script src="app.js">
+  // would 404 without a word. fused.rawUrl resolves files beside this page.
+  (function () {
+    var s = document.createElement("script");
+    s.src = fused.rawUrl("app.js");
+    s.onerror = function () { document.body.textContent = "GEOPolish Studio could not load app.js."; };
+    document.head.appendChild(s);
+  })();
+</script>
 </body>
 </html>

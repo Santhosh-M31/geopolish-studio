@@ -359,8 +359,12 @@ def _read_parquet(src: dict, progress) -> list:
 
 
 def _short(e) -> str:
+    """One line of an error, without folder paths and without advice that would mean changing the input."""
     s = str(e).strip().splitlines()
-    return (s[0] if s else type(e).__name__)[:300]
+    msg = s[0] if s else type(e).__name__
+    msg = re.sub(r"(?:[A-Za-z]:)?[\\/][^\s'\"]*[\\/]", "", msg)
+    msg = re.sub(r"\s*Set SHAPE_RESTORE_SHX.*$", "", msg)
+    return msg[:300]
 
 
 def _snapshot(folder: str) -> dict:
