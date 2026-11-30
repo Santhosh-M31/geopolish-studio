@@ -945,7 +945,11 @@ async function finishLive(scope, chat) {
 async function stopTurn() {
   const row = findRow(S.chat.task);
   LIVE.stopping = Date.now();
-  try { if (row) await fused.tasks.cancel(row.key); } catch (e) { toast("Could not stop it: " + errText(e)); }
+  try { if (row) await fused.tasks.cancel(row.key); }
+  catch (e) {
+    LIVE.stopping = 0;   // nothing was stopped: let the turn end the ordinary way
+    if (e && e.status === 404) toast("GEOPolish had already finished.", true); else toast("Could not stop it: " + errText(e));
+  }
 }
 // Everything said to GEOPolish goes through here: the chat box, presets, option buttons, the Reply
 // box and the opening hello.
