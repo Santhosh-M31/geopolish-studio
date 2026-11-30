@@ -641,7 +641,7 @@ async function openJob(jobId) {
   S.chat.task = S.chat.task || {};
   S.pendingFiles = []; drawPending();
   drawChat(); scrollChat(); drawBotStatus();
-  requestAnimationFrame(scrollChat); setTimeout(scrollChat, 400);   // once the Markdown has laid out
+  for (const ms of [0, 300, 900, 2000]) setTimeout(() => { if (S.token === token) scrollChat(); }, ms);   // once the Markdown has laid out
   if (jobId) {
     drawJobHeader(); drawWarnings();
     $("layers").replaceChildren(); $("afterBox").hidden = true; $("reportBox").hidden = true; $("outputsBox").hidden = true; $("issuesBox").hidden = true;

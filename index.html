@@ -43,7 +43,7 @@
   .top h1 { font-size: 15px; margin: 0; font-weight: 650; display: flex; align-items: center; gap: 8px; }
   .top h1 img { width: 22px; height: 22px; }
   .grow { flex: 1; }
-  .cols { display: grid; grid-template-columns: 236px minmax(0, 1fr) 390px; min-height: 0; }
+  .cols { display: grid; grid-template-columns: 236px minmax(0, 1fr) 390px; grid-template-rows: minmax(0, 1fr); min-height: 0; overflow: hidden; }
   .cols.nobot { grid-template-columns: 236px minmax(0, 1fr); }
   @media (max-width: 1180px) { .cols { grid-template-columns: 190px minmax(0, 1fr) 330px; } }
 
@@ -77,7 +77,7 @@
   .hint { padding: 8px; color: var(--muted); }
 
   /* main */
-  .main { overflow: auto; padding: 14px 18px 40px; min-width: 0; }
+  .main { overflow: auto; padding: 14px 18px 40px; min-width: 0; min-height: 0; }
   .sec { margin-bottom: 18px; }
   .sec > header { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
   .card { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
