@@ -428,6 +428,7 @@ async function uploadInto(jobId, paths, files, existing) {
       have.add(key);
       saved.push({ name: f.name, path: dir + "/" + f.name, size: f.size, image });
     }
+    tj.update({ done, total });
     tj.finish(saved.length + " file" + (saved.length === 1 ? "" : "s") + " copied");
   } catch (e) {
     if (e.cancelled) tj.cancelled(); else tj.fail(errText(e));
