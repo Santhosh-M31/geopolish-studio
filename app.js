@@ -872,7 +872,12 @@ function applyTranscript(turns) {
     const sig = acts.length + "|" + liveLine + "|" + tail.join("").length;
     if (m._sig !== sig) { m._sig = sig; m.activity = acts; m.liveLine = liveLine; m._tail = tail.join("\n\n"); changed = true; }
     m._landed = true;
-    if (users.length > m.after) { finalize(m, "done"); changed = true; }   // a later message took over: this bubble is complete
+    if (users.length > m.after) {   // a later turn took over, so this bubble is complete
+      // Stopping a run leaves an "[Request interrupted by user]" turn behind: that is a stop, not a reply.
+      const next = String(turns[users[m.after]].text || "").trim();
+      finalize(m, /^\[Request interrupted/i.test(next) || LIVE.stopping || LIVE.wantStop ? "stopped" : "done");
+      changed = true;
+    }
   }
   return changed;
 }
@@ -908,8 +913,8 @@ async function pollLive() {
   LIVE.lastRow = row;
   let changed = !prev !== !row || !!(row && prev && (row.status !== prev.status || JSON.stringify(row.attention) !== JSON.stringify(prev.attention)));
   if (row && (row.live || ["in_progress", "needs_attention", "blocked"].includes(row.status))) LIVE.sawRunning = true;
-  if (LIVE.wantStop && row && row.session_id && LIVE.sawRunning && !LIVE.stopping) {
-    try { await fused.tasks.cancel(row.key); LIVE.wantStop = false; LIVE.stopping = Date.now(); } catch (e) { /* not running yet: ask again next time */ }
+  if (LIVE.wantStop && row && LIVE.sawRunning && !LIVE.stopping) {
+    try { if (await cancelTask(task, row)) { LIVE.wantStop = false; LIVE.stopping = Date.now(); } } catch (e) { /* not running yet: ask again next time */ }
   }
   let turns = null;
   if (row && row.session_id) { try { turns = await fused.tasks.transcript(row.key); } catch (e) { turns = null; } }
@@ -928,7 +933,12 @@ async function pollLive() {
   if (LIVE.stopping && (quietRow || Date.now() - LIVE.stopping > 8000)) { finalize(m, "stopped"); finishLive(scope, chat); return; }
   if (quietRow && seen && (row.failed || (m._landed && lastIsBot))) {
     LIVE.quiet += 1;
-    if (LIVE.quiet >= 2) { finalize(m, row.failed ? "failed" : "done", row.failed ? (row.last_reply || "") : ""); finishLive(scope, chat); return; }
+    if (LIVE.quiet >= 2) {
+      // A Stop that was pressed and a run that then went quiet is a stopped turn, even when the cancel
+      // call itself has not answered yet.
+      const state = row.failed ? "failed" : (LIVE.stopping || LIVE.wantStop) && LIVE.sawRunning ? "stopped" : "done";
+      finalize(m, state, row.failed ? (row.last_reply || "") : ""); finishLive(scope, chat); return;
+    }
   } else LIVE.quiet = 0;
   if (changed) redrawLiveMessage(m);
   drawBotStatus();
@@ -945,18 +955,31 @@ async function finishLive(scope, chat) {
     if (S.chatScope === scope) loadResults();
   }
 }
-// Stop this task only. Pressed before the task has really started, the server has nothing to stop yet
-// (404), so the wish is kept and pollLive asks again as soon as the task is running.
+// Stop this task only. Two keys name it: the session id, and the `pending:<entry>` key it was created
+// under. On fused-render 0.8.17 the session key answers 404 "not_running" for a task that IS running
+// (its row there carries no target), while the pending key reaches the live run, so both are tried.
+async function cancelTask(task, row) {
+  const keys = [];
+  if (task && task.entryId) keys.push("pending:" + task.entryId);
+  if (row && row.key && !keys.includes(row.key)) keys.push(row.key);
+  let last = null;
+  for (const key of keys) {
+    try { await fused.tasks.cancel(key); return true; } catch (e) { last = e; if (!(e && e.status === 404)) throw e; }
+  }
+  if (last) throw last;
+  return false;
+}
+// Pressed before the task has really started, there is nothing to stop yet (404): the wish is kept and
+// pollLive asks again as soon as the task is running.
 async function stopTurn() {
   LIVE.wantStop = true;
-  const row = findRow(S.chat.task);
-  if (!row || !row.session_id) { toast("Stopping as soon as GEOPolish has started…", true); return; }
+  const task = S.chat.task, row = findRow(task);
   try {
-    await fused.tasks.cancel(row.key);
-    LIVE.wantStop = false; LIVE.stopping = Date.now();
+    if (await cancelTask(task, row)) { LIVE.wantStop = false; LIVE.stopping = Date.now(); }
   } catch (e) {
     if (!(e && e.status === 404)) { LIVE.wantStop = false; toast("Could not stop it: " + errText(e)); }
-    else if (!["in_progress", "needs_attention", "blocked", "queued", "upcoming"].includes(row.status) && LIVE.sawRunning) { LIVE.wantStop = false; toast("GEOPolish had already finished.", true); }
+    else if (row && ["done", "archived"].includes(row.status) && !row.live && LIVE.sawRunning) { LIVE.wantStop = false; toast("GEOPolish had already finished.", true); }
+    else toast("Stopping as soon as GEOPolish has started…", true);
   }
 }
 // Everything said to GEOPolish goes through here: the chat box, presets, option buttons, the Reply
