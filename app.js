@@ -69,7 +69,7 @@ const S = {
   look: null, lookOut: null, results: null,
   chat: null, chatScope: LOBBY, rows: [], pendingFiles: [],
 };
-const LIVE = { on: false, scope: "", timer: 0, sentAt: 0, sawRunning: false, quiet: 0, stopping: 0, lastRow: null, busy: false };
+const LIVE = { on: false, scope: "", timer: 0, sentAt: 0, sawRunning: false, quiet: 0, stopping: 0, wantStop: false, lastRow: null, busy: false };
 
 // ============================================================ markdown ===
 function localHref(href) {
@@ -888,7 +888,7 @@ function startLive() {
   drawBotStatus();
 }
 function stopLive() {
-  LIVE.on = false; LIVE.sentAt = 0; LIVE.sawRunning = false; LIVE.quiet = 0; LIVE.stopping = 0; LIVE.lastRow = null;
+  LIVE.on = false; LIVE.sentAt = 0; LIVE.sawRunning = false; LIVE.quiet = 0; LIVE.stopping = 0; LIVE.wantStop = false; LIVE.lastRow = null;
   clearTimeout(LIVE.timer);
 }
 // Follows the live task: its row (status, approvals) from the shared watch feed, its words and steps
@@ -908,6 +908,9 @@ async function pollLive() {
   LIVE.lastRow = row;
   let changed = !prev !== !row || !!(row && prev && (row.status !== prev.status || JSON.stringify(row.attention) !== JSON.stringify(prev.attention)));
   if (row && (row.live || ["in_progress", "needs_attention", "blocked"].includes(row.status))) LIVE.sawRunning = true;
+  if (LIVE.wantStop && row && row.session_id && LIVE.sawRunning && !LIVE.stopping) {
+    try { await fused.tasks.cancel(row.key); LIVE.wantStop = false; LIVE.stopping = Date.now(); } catch (e) { /* not running yet: ask again next time */ }
+  }
   let turns = null;
   if (row && row.session_id) { try { turns = await fused.tasks.transcript(row.key); } catch (e) { turns = null; } }
   if (S.chatScope !== scope || !LIVE.on) return;
@@ -942,13 +945,18 @@ async function finishLive(scope, chat) {
     if (S.chatScope === scope) loadResults();
   }
 }
+// Stop this task only. Pressed before the task has really started, the server has nothing to stop yet
+// (404), so the wish is kept and pollLive asks again as soon as the task is running.
 async function stopTurn() {
+  LIVE.wantStop = true;
   const row = findRow(S.chat.task);
-  LIVE.stopping = Date.now();
-  try { if (row) await fused.tasks.cancel(row.key); }
-  catch (e) {
-    LIVE.stopping = 0;   // nothing was stopped: let the turn end the ordinary way
-    if (e && e.status === 404) toast("GEOPolish had already finished.", true); else toast("Could not stop it: " + errText(e));
+  if (!row || !row.session_id) { toast("Stopping as soon as GEOPolish has started…", true); return; }
+  try {
+    await fused.tasks.cancel(row.key);
+    LIVE.wantStop = false; LIVE.stopping = Date.now();
+  } catch (e) {
+    if (!(e && e.status === 404)) { LIVE.wantStop = false; toast("Could not stop it: " + errText(e)); }
+    else if (!["in_progress", "needs_attention", "blocked", "queued", "upcoming"].includes(row.status) && LIVE.sawRunning) { LIVE.wantStop = false; toast("GEOPolish had already finished.", true); }
   }
 }
 // Everything said to GEOPolish goes through here: the chat box, presets, option buttons, the Reply
@@ -1012,7 +1020,7 @@ async function send(text, opts) {
       chat.task = { uid: uid(), entryId: h.entryId, key: "", mode, sent: 1 };
       bot.after = 1; bot.task = chat.task.uid;
     }
-    LIVE.sentAt = Date.now(); LIVE.sawRunning = false; LIVE.stopping = 0;
+    LIVE.sentAt = Date.now(); LIVE.sawRunning = false; LIVE.stopping = 0; LIVE.wantStop = false;
     saveChat(true);
     if (scope !== LOBBY) setJobMeta(scope, { status: "running" });
     startLive();
