@@ -133,7 +133,7 @@ function drawFace(face) {
 }
 
 // ================================================================= map ===
-const MAP = { map: null, ready: false, data: {}, hidden: { before: new Set(), after: new Set() }, sat: false, popup: null, wantFit: false };
+const MAP = { map: null, ready: false, data: {}, hidden: { before: new Set(), after: new Set() }, sat: false, popup: null, wantFit: false, cursor: null, step: 0 };
 const EMPTY = { type: "FeatureCollection", features: [] };
 const GROUPS = ["before", "after", "flag"];
 const GROUP_NAME = { before: "Original", after: "Cleaned or suggested", flag: "Flagged" };
@@ -150,32 +150,77 @@ function initMap() {
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-left");
   map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-right");
   map.on("load", () => {
+    map.addSource("grat", { type: "geojson", data: EMPTY });
+    map.addLayer({ id: "grat", type: "line", source: "grat" });
     for (const g of GROUPS) {
-      map.addSource(g, { type: "geojson", data: MAP.data[g] || EMPTY });
-      map.addLayer({ id: g + "-fill", type: "fill", source: g, filter: ["==", "$type", "Polygon"] });
-      map.addLayer({ id: g + "-line", type: "line", source: g, filter: ["in", "$type", "Polygon", "LineString"] });
-      map.addLayer({ id: g + "-pt", type: "circle", source: g, filter: ["==", "$type", "Point"] });
+      map.addSource(g, { type: "geojson", data: decorate(MAP.data[g] || EMPTY) });
+      for (const [suffix, type] of [["-fill", "fill"], ["-line", "line"], ["-pt", "circle"], ["-dot", "circle"]]) map.addLayer({ id: g + suffix, type, source: g });
     }
     map.addSource("hl", { type: "geojson", data: EMPTY });
     map.addLayer({ id: "hl-line", type: "line", source: "hl" });
     MAP.ready = true;
-    paintMap(); applyFilters(); applyVisibility();
+    paintMap(); applyFilters(); applyVisibility(); updateGraticule();
     if (MAP.sat) setSatellite(true);
     if (MAP.wantFit) fitMap();
   });
   map.on("click", onMapClick);
+  map.on("moveend", updateGraticule);
   map.on("mousemove", (e) => {
     const hit = MAP.ready && map.queryRenderedFeatures(e.point, { layers: dataLayers() }).length;
     map.getCanvas().style.cursor = hit ? "pointer" : "";
+    MAP.cursor = e.lngLat; drawMapNote();
   });
+  map.on("mouseout", () => { MAP.cursor = null; drawMapNote(); });
   new ResizeObserver(() => map.resize()).observe($("map"));
 }
-function dataLayers() { return GROUPS.flatMap((g) => [g + "-fill", g + "-line", g + "-pt"]).filter((id) => MAP.map.getLayer(id)); }
+const SUFFIXES = ["-fill", "-line", "-pt", "-dot"];
+function dataLayers() { return GROUPS.flatMap((g) => SUFFIXES.map((s) => g + s)).filter((id) => MAP.map.getLayer(id)); }
+// What the map draws for a FeatureCollection. The tiler drops a polygon whose signed area is near zero,
+// which is exactly a self-crossing "bow-tie" ring, so every polygon also gets its rings as lines (_o).
+// And each line or polygon gets a centre dot (_a) shown only while the shape is too small to see (_z).
+function decorate(fc) {
+  const out = [];
+  for (const f of (fc && fc.features) || []) {
+    const g = f && f.geometry;
+    if (!g) continue;
+    out.push(f);
+    if (g.type === "Point" || g.type === "MultiPoint") continue;
+    const rings = g.type === "Polygon" ? g.coordinates : g.type === "MultiPolygon" ? g.coordinates.flat() : null;
+    if (rings) out.push({ type: "Feature", geometry: { type: "MultiLineString", coordinates: rings }, properties: Object.assign({ _o: 1 }, f.properties) });
+    const b = geomBounds(g);
+    if (!isFinite(b[0])) continue;
+    const span = Math.max(b[2] - b[0], b[3] - b[1], 1e-9);
+    out.push({ type: "Feature", geometry: { type: "Point", coordinates: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] },
+      properties: Object.assign({ _a: 1, _z: Math.max(0, Math.min(24, Math.log2((360 * 10) / (512 * span)))) }, f.properties) });
+  }
+  return { type: "FeatureCollection", features: out };
+}
+// With no basemap there is nothing to get one's bearings from: a lon/lat grid, drawn locally.
+function updateGraticule() {
+  if (!MAP.ready) return;
+  const b = MAP.map.getBounds();
+  const w = Math.max(-180, b.getWest()), e = Math.min(180, b.getEast()), s = Math.max(-85, b.getSouth()), n = Math.min(85, b.getNorth());
+  const steps = [30, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005, 0.002, 0.001, 0.0005, 0.0002, 0.0001];
+  const step = steps.find((x) => (e - w) / x >= 4) || steps[steps.length - 1];
+  const lines = [];
+  for (let x = Math.ceil(w / step) * step; x <= e && lines.length < 200; x += step) lines.push([[x, s], [x, n]]);
+  for (let y = Math.ceil(s / step) * step; y <= n && lines.length < 400; y += step) lines.push([[w, y], [e, y]]);
+  MAP.step = step;
+  MAP.map.getSource("grat").setData({ type: "FeatureCollection", features: [{ type: "Feature", geometry: { type: "MultiLineString", coordinates: lines }, properties: {} }] });
+  drawMapNote();
+}
+function drawMapNote() {
+  const c = MAP.cursor, d = MAP.step && MAP.step < 0.01 ? 5 : 3;
+  $("mapNote").textContent = (c ? c.lng.toFixed(5) + ", " + c.lat.toFixed(5) + " · " : "") + (MAP.step ? "grid every " + (MAP.step >= 1 ? MAP.step : MAP.step.toFixed(d).replace(/0+$/, "")) + "° · " : "") +
+    (MAP.sat ? "Imagery © Esri, Maxar, Earthstar Geographics. Esri's servers see the area on screen." : "Plain background. No outside requests.");
+}
 // Colours handed to the map do not follow the theme by themselves: read the tokens and set them again.
 function paintMap() {
   if (!MAP.ready) return;
   const map = MAP.map, bg = css("--alt");
   map.setPaintProperty("bg", "background-color", bg);
+  map.setPaintProperty("grat", "line-color", css("--line"));
+  map.setPaintProperty("grat", "line-width", 1);
   for (const g of GROUPS) {
     const c = groupColor(g), flag = g === "flag";
     map.setPaintProperty(g + "-fill", "fill-color", c);
@@ -188,6 +233,11 @@ function paintMap() {
     map.setPaintProperty(g + "-pt", "circle-radius", flag ? 8 : g === "after" ? 3.5 : 4.5);
     map.setPaintProperty(g + "-pt", "circle-stroke-color", flag ? c : bg);
     map.setPaintProperty(g + "-pt", "circle-stroke-width", flag ? 2.5 : 1);
+    map.setPaintProperty(g + "-dot", "circle-color", c);
+    map.setPaintProperty(g + "-dot", "circle-radius", flag ? 6 : 3.5);
+    map.setPaintProperty(g + "-dot", "circle-opacity", flag ? 0.35 : 0.9);
+    map.setPaintProperty(g + "-dot", "circle-stroke-color", flag ? c : bg);
+    map.setPaintProperty(g + "-dot", "circle-stroke-width", flag ? 2 : 1);
   }
   map.setPaintProperty("hl-line", "line-color", css("--text"));
   map.setPaintProperty("hl-line", "line-width", 3);
@@ -195,22 +245,24 @@ function paintMap() {
 }
 function applyFilters() {
   if (!MAP.ready) return;
-  for (const g of ["before", "after"]) {
-    const off = Array.from(MAP.hidden[g]);
-    const wrap = (f) => (off.length ? ["all", f, ["!in", "_lid", ...off]] : f);
-    MAP.map.setFilter(g + "-fill", wrap(["==", "$type", "Polygon"]));
-    MAP.map.setFilter(g + "-line", wrap(["in", "$type", "Polygon", "LineString"]));
-    MAP.map.setFilter(g + "-pt", wrap(["==", "$type", "Point"]));
+  const kind = (...types) => ["match", ["geometry-type"], types, true, false];
+  for (const g of GROUPS) {
+    const off = Array.from((MAP.hidden[g] || new Set()));
+    const shown = off.length ? ["!", ["in", ["get", "_lid"], ["literal", off]]] : true;
+    MAP.map.setFilter(g + "-fill", ["all", kind("Polygon", "MultiPolygon"), shown]);
+    MAP.map.setFilter(g + "-line", ["all", kind("LineString", "MultiLineString"), shown]);
+    MAP.map.setFilter(g + "-pt", ["all", kind("Point", "MultiPoint"), ["!", ["has", "_a"]], shown]);
+    MAP.map.setFilter(g + "-dot", ["all", ["has", "_a"], [">", ["get", "_z"], ["zoom"]], shown]);
   }
 }
 function applyVisibility() {
   if (!MAP.ready) return;
   const on = { before: $("tgBefore").checked, after: $("tgAfter").checked, flag: $("tgFlag").checked };
-  for (const g of GROUPS) for (const s of ["-fill", "-line", "-pt"]) MAP.map.setLayoutProperty(g + s, "visibility", on[g] ? "visible" : "none");
+  for (const g of GROUPS) for (const s of SUFFIXES) MAP.map.setLayoutProperty(g + s, "visibility", on[g] ? "visible" : "none");
 }
 function setMapData(g, fc) {
   MAP.data[g] = fc || EMPTY;
-  if (MAP.ready) MAP.map.getSource(g).setData(MAP.data[g]);
+  if (MAP.ready) MAP.map.getSource(g).setData(decorate(MAP.data[g]));
   if (g !== "before") $(g === "after" ? "tgAfterWrap" : "tgFlagWrap").hidden = !MAP.data[g].features.length;
 }
 function geomBounds(geom, box) {
@@ -239,13 +291,12 @@ function fitMap() {
 // Off until the user ticks it: only then does the map ask a tile server for anything.
 function setSatellite(on) {
   MAP.sat = on;
-  $("mapNote").textContent = on ? "Imagery © Esri, Maxar, Earthstar Geographics. Esri's servers see the area on screen."
-                                : "Plain background. No outside requests.";
+  drawMapNote();
   if (!MAP.ready) return;
   const map = MAP.map;
   if (on && !map.getSource("sat")) {
     map.addSource("sat", { type: "raster", tiles: [SATELLITE], tileSize: 256, maxzoom: 19 });
-    map.addLayer({ id: "sat", type: "raster", source: "sat" }, "before-fill");
+    map.addLayer({ id: "sat", type: "raster", source: "sat" }, "grat");
   } else if (!on && map.getSource("sat")) {
     map.removeLayer("sat"); map.removeSource("sat");
   }
@@ -259,16 +310,27 @@ function onMapClick(e) {
   const p = e.point;
   const hits = MAP.map.queryRenderedFeatures([[p.x - 4, p.y - 4], [p.x + 4, p.y + 4]], { layers: dataLayers() });
   if (MAP.popup) { MAP.popup.remove(); MAP.popup = null; }
-  if (!hits.length) return;
-  const f = hits.find((h) => h.source === "flag") || hits[0];
-  const g = f.source, props = f.properties || {};
-  const lay = layerOf(g, props._lid);
-  const title = GROUP_NAME[g] + (lay ? " · " + lay.file + (lay.layer ? " › " + lay.layer : "") : "") + (props._row !== undefined ? " · row " + props._row : "");
-  const rows = Object.entries(props).filter(([k]) => !k.startsWith("_"))
-    .map(([k, v]) => el("tr", null, el("td", { text: k }), el("td", { text: v === null || v === undefined ? "" : String(v) })));
-  const body = el("div", { class: "pop" }, el("b", null, el("span", { class: "swatch sw-" + g }), " " + title),
-    rows.length ? el("table", null, rows) : el("span", { class: "muted", text: "No attributes." }));
-  MAP.popup = new maplibregl.Popup({ maxWidth: "340px" }).setLngLat(e.lngLat).setDOMContent(body).addTo(MAP.map);
+  // One shape can come back several times (its fill, its outline, its dot) and carry several flags:
+  // show each distinct record once, flags first, then the cleaned and the original row.
+  const seen = new Set(), items = [];
+  for (const h of hits) {
+    const props = Object.fromEntries(Object.entries(h.properties || {}).filter(([k]) => !["_o", "_a", "_z"].includes(k)));
+    const key = h.source + JSON.stringify(props);
+    if (!seen.has(key)) { seen.add(key); items.push({ g: h.source, props }); }
+  }
+  if (!items.length) return;
+  items.sort((a, b) => ["flag", "after", "before"].indexOf(a.g) - ["flag", "after", "before"].indexOf(b.g));
+  const body = el("div", { class: "pop" });
+  for (const it of items.slice(0, 8)) {
+    const lay = layerOf(it.g, it.props._lid);
+    const title = GROUP_NAME[it.g] + (lay ? " · " + lay.file + (lay.layer ? " › " + lay.layer : "") : "") + (it.props._row !== undefined ? " · row " + it.props._row : "");
+    const rows = Object.entries(it.props).filter(([k]) => !k.startsWith("_"))
+      .map(([k, v]) => el("tr", null, el("td", { text: k }), el("td", { text: v === null || v === undefined ? "" : String(v) })));
+    body.append(el("b", null, el("span", { class: "swatch sw-" + it.g }), " " + title),
+      rows.length ? el("table", null, rows) : el("span", { class: "muted", text: "No attributes." }));
+  }
+  if (items.length > 8) body.append(el("div", { class: "muted", text: "+" + (items.length - 8) + " more here. Zoom in to separate them." }));
+  MAP.popup = new maplibregl.Popup({ maxWidth: "360px" }).setLngLat(e.lngLat).setDOMContent(body).addTo(MAP.map);
 }
 function highlight(box) {
   if (!MAP.ready) return;
@@ -438,7 +500,7 @@ function layerCard(l, group) {
     el("dt", { text: "Geometry" }), el("dd", { text: l.no_geometry ? "none" : (types || "none") }),
     el("dt", { text: "Empty geometries" }), el("dd", { text: l.no_geometry ? "—" : fmtNum(l.empty) }),
     el("dt", { text: "CRS as stored" }), el("dd", null, crs, l.crs_note ? el("div", { class: "why", text: l.crs_note }) : null),
-    el("dt", { text: "Extent" }), el("dd", { class: "mono", text: ext }),
+    el("dt", { text: "Extent", title: "min x, min y, max x, max y, in the stored CRS" }), el("dd", { class: "mono", text: ext, title: "min x, min y, max x, max y, in the stored CRS" }),
     l.encoding ? el("dt", { text: "Text encoding" }) : null, l.encoding ? el("dd", { text: l.encoding }) : null,
     el("dt", { text: "Columns (" + cols.length + ")" }), el("dd", { class: "cols-list", text: cols.join(", ") || "—" }),
     l.preview_note ? el("dt", { text: "Map" }) : null, l.preview_note ? el("dd", { class: "why", text: l.preview_note }) : null));
@@ -579,6 +641,7 @@ async function openJob(jobId) {
   S.chat.task = S.chat.task || {};
   S.pendingFiles = []; drawPending();
   drawChat(); scrollChat(); drawBotStatus();
+  requestAnimationFrame(scrollChat); setTimeout(scrollChat, 400);   // once the Markdown has laid out
   if (jobId) {
     drawJobHeader(); drawWarnings();
     $("layers").replaceChildren(); $("afterBox").hidden = true; $("reportBox").hidden = true; $("outputsBox").hidden = true; $("issuesBox").hidden = true;
@@ -727,7 +790,8 @@ function preamble() {
     lines.push("Job folder: " + p.dir,
       "- " + p.input + " holds the user's original files. READ ONLY: never change, convert, rename, move or delete anything in it, and do not let a tool write sidecar or index files there.",
       "- " + p.output + " is the ONLY place you may write. Put scratch files in " + p.output + "/_work/.",
-      "- " + p.attachments + " holds screenshots the user added in the chat (read one when a message names it).");
+      "- " + p.attachments + " holds screenshots the user added in the chat (read one when a message names it).",
+      "Files in input/ right now: " + ((((S.job && S.job.input && S.job.input.files) || []).map((f) => f.name + " (" + fmtBytes(f.size) + ")").join(", ")) || "none"));
   } else {
     lines.push("No job is open yet: the user has not dropped any files. Do not go looking for data; say what you need.");
   }
@@ -916,7 +980,7 @@ async function send(text, opts) {
     const geo = saved.filter((f) => !f.image), shots = saved.filter((f) => f.image);
     if (geo.length) wire += "\n\nFiles I just added to input/:\n" + geo.map((f) => "- " + f.path).join("\n");
     if (shots.length) wire += "\n\nScreenshots (read them):\n" + shots.map((f) => "- " + f.path).join("\n");
-    chat.messages.push({ id: uid(), role: "user", text: text || "(files)", ts: Date.now(), files: saved.length ? saved : undefined, kind: opts.kind });
+    chat.messages.push({ id: uid(), role: "user", text: opts.display || text || "(files)", ts: Date.now(), files: saved.length ? saved : undefined, kind: opts.kind });
     const bot = { id: uid(), role: "bot", text: "", ts: Date.now(), state: "working", activity: [], liveLine: "Sending…" };
     chat.messages.push(bot);
     drawChat(); scrollChat();
@@ -970,7 +1034,9 @@ async function startGeopolish() {
   await send(S.jobId
     ? "Hello GEOPolish. The active job folder is " + p.dir + ". Its input/ folder is read-only; anything you write goes to " + p.output + " only. Don't start checking yet: reply with a one-line hello and what you need from me."
     : "Hello GEOPolish. No job is open yet. When I drop files, each job gets its own folder and your outputs go to that job's output/ folder only. Reply with a one-line hello and what you need from me.",
-    { kind: "opening" });
+    { kind: "opening", display: S.jobId
+      ? "Hello GEOPolish. The active job is " + S.jobId + "; your outputs go only to its output/ folder. Reply with a one-line hello and what you need from me."
+      : "Hello GEOPolish. No job is open yet. Reply with a one-line hello and what you need from me." });
 }
 
 // ============================================================ composer ===
