@@ -67,9 +67,10 @@ const S = {
   info: null, expertOk: false, skipSetup: false, settings: {},
   jobs: [], jobId: null, job: null, paths: null, token: 0,
   look: null, lookOut: null, results: null,
-  chat: null, chatScope: LOBBY, rows: [], pendingFiles: [],
+  chat: null, chatScope: LOBBY, bot: null, botErr: "", pendingFiles: [],
 };
-const LIVE = { on: false, scope: "", timer: 0, sentAt: 0, sawRunning: false, quiet: 0, stopping: 0, wantStop: false, lastRow: null, busy: false };
+// The one turn this page has running on GEOPolish, with the chat (and its bubble) it belongs to.
+const LIVE = { turn: null, scope: "", chat: null, msg: null, stopping: false, busy: false };
 
 // ============================================================ markdown ===
 function localHref(href) {
@@ -617,7 +618,6 @@ function drawIssues(issues) {
 }
 async function openJob(jobId) {
   const token = ++S.token;
-  stopLive();
   S.jobId = jobId; S.job = null; S.look = null; S.lookOut = null; S.results = null;
   MAP.hidden.before.clear(); MAP.hidden.after.clear();
   for (const g of GROUPS) setMapData(g, EMPTY);
@@ -638,8 +638,12 @@ async function openJob(jobId) {
   if (S.token !== token) return;
   S.job = d; S.paths = d.paths;
   S.chatScope = jobId || LOBBY;
-  S.chat = d.chat && Array.isArray(d.chat.messages) ? d.chat : { version: 1, messages: [], task: {} };
-  S.chat.task = S.chat.task || {};
+  if (LIVE.turn && LIVE.scope === S.chatScope) S.chat = LIVE.chat;   // its live turn is still filling this one
+  else {
+    S.chat = d.chat && Array.isArray(d.chat.messages) ? d.chat : { version: 1, messages: [], task: {} };
+    S.chat.task = S.chat.task || {};
+    if (detachOrphans(S.chat)) saveChat(true);
+  }
   S.pendingFiles = []; drawPending();
   drawChat(); scrollChat(); drawBotStatus();
   for (const ms of [0, 300, 900, 2000]) setTimeout(() => { if (S.token === token) scrollChat(); }, ms);   // once the Markdown has laid out
@@ -650,22 +654,29 @@ async function openJob(jobId) {
     runLook("input");
     loadResults();
   }
-  if (LOCAL && S.chat.messages.some((m) => m.role === "bot" && m.state === "working")) startLive();
 }
 
 // ================================================================ chat ===
+// GEOPolish is reached through fused.bots: it is a row of the roster with kind "expert", and a message
+// sent to it lands in its own chat, marked as from this app. One turn at a time: LIVE holds it.
 let saveTimer = 0;
+const chatJson = (chat) => JSON.stringify(chat, (k, v) => (k.startsWith("_") ? undefined : v));
 function saveChat(now) {
   const scope = S.chatScope, chat = S.chat;
   clearTimeout(saveTimer);
-  const go = () => run(PY.jobs, { action: "save_chat", job: scope, data: JSON.stringify(chat, (k, v) => (k.startsWith("_") ? undefined : v)) })
+  const go = () => run(PY.jobs, { action: "save_chat", job: scope, data: chatJson(chat) })
     .catch((e) => console.warn("chat not saved:", errText(e)));
   if (now) go(); else saveTimer = setTimeout(go, 600);
 }
-function findRow(task) {
-  if (!task || !(task.key || task.entryId)) return null;
-  return S.rows.find((r) => (task.key && (r.session_id === task.key || r.key === task.key)) || (task.entryId && r.entry_id === task.entryId)) || null;
+const pickExpert = (rows) => (rows || []).find((b) => b && b.kind === "expert" && String(b.name || "").toLowerCase() === EXPERT.toLowerCase()) || null;
+async function loadBot() {
+  S.bot = null; S.botErr = "";
+  if (!LOCAL) return;
+  if (!fused.bots || typeof fused.bots.list !== "function") { S.botErr = "This version of Fused has no fused.bots. Update Fused, then click Retry."; return; }
+  try { S.bot = pickExpert(await fused.bots.list()); }
+  catch (e) { S.botErr = e && e.status === 403 ? "Bots is turned off in Fused's Preferences. Turn it on, then click Retry." : "Could not list the bots: " + errText(e); }
 }
+const scopeName = (scope) => (scope === LOBBY ? "the chat without a job" : "job " + scope);
 function scrollChat() { const m = $("msgs"); m.scrollTop = m.scrollHeight; }
 function fileChips(files) {
   return el("div", { class: "attach" }, files.map((f) => el("span", { class: "chip", title: f.path, text: (f.image ? "🖼 " : "📎 ") + f.name })));
@@ -678,13 +689,11 @@ function botMessageNode(m, isLast) {
   else if (working) wrap.append(el("div", { class: "bubble" }, el("span", { class: "typing" }, el("i"), el("i"), el("i"))));
   else wrap.append(el("div", { class: cls }, el("span", { class: "muted", text: m.state === "stopped" ? "Stopped before it replied." : m.state === "failed" ? "The task failed without a reply." : "(no reply)" })));
   if (working) {
-    const row = LIVE.lastRow;
-    if (row && row.status === "needs_attention") {
-      const isQ = row.attention && row.attention.tool === "AskUserQuestion";
+    if (m._blocked) {
       wrap.append(el("div", { class: "bubble warn" },
-        el("b", { text: isQ ? "GEOPolish asked a question in the Tasks page." : "GEOPolish is waiting for your approval in the Tasks page." }),
-        row.attention && row.attention.summary ? el("div", { class: "mono", text: String(row.attention.summary).slice(0, 300) }) : null,
-        el("div", null, el("a", { onclick: () => openTasksPage(row.key), text: "Open the Tasks page" }), " to answer it. This app cannot approve for you.")));
+        el("b", { text: "GEOPolish is waiting for you in its own chat." }),
+        m._blocked.text ? el("div", { class: "mono", text: String(m._blocked.text).slice(0, 300) }) : null,
+        el("div", null, el("a", { onclick: openBotsPage, text: "Open the Bots page" }), " to answer it. This app cannot approve or answer for you.")));
     }
     wrap.append(el("div", { class: "live" }, el("span", { class: "dot run" }),
       el("span", { class: "txt", text: m.liveLine || "Starting…", title: m.liveLine || "" }),
@@ -699,7 +708,7 @@ function botMessageNode(m, isLast) {
   if (!working && isLast && m.options && m.options.length && !m.answered) {
     wrap.append(el("div", { class: "opts" }, m.options.map((o) => el("button", { class: "btn small", text: o, onclick: () => { m.answered = o; send(o); } }))));
   }
-  wrap.append(el("div", { class: "meta", text: (m.state === "stopped" ? "stopped · " : m.state === "failed" ? "failed · " : "") + fmtDate(m.ts) }));
+  wrap.append(el("div", { class: "meta", text: (m.state === "stopped" ? "stopped · " : m.state === "failed" ? "failed · " : m.state === "detached" ? "not followed · " : "") + fmtDate(m.ts) }));
   return wrap;
 }
 function drawChat() {
@@ -709,7 +718,7 @@ function drawChat() {
   const msgs = (S.chat && S.chat.messages) || [];
   if (!msgs.length) {
     box.append(el("div", { class: "empty", text: !LOCAL ? "The chat needs Fused running locally."
-      : !S.expertOk ? "GEOPolish isn't installed on this machine."
+      : !S.expertOk ? (S.botErr || "GEOPolish isn't installed on this machine.")
       : "Click “Start GEOPolish” to say hello, or pick a preset below. " + (S.jobId ? "It works on this job's input/ folder and writes only to its output/ folder." : "Drop a file first to give it something to check.") }));
   }
   const last = msgs[msgs.length - 1];
@@ -730,21 +739,19 @@ function redrawLiveMessage(m) {
   old.replaceWith(botMessageNode(m, m === S.chat.messages[S.chat.messages.length - 1]));
   if (stick) scrollChat();
 }
-// idle / running / waiting / paused / error, in plain words, from the task this chat talks to.
+// idle / running / waiting / error, in plain words: from the turn this page started, else from
+// GEOPolish's row in the roster (it may be busy with something started in its own chat).
 function botState() {
   if (!LOCAL) return { st: "error", text: "needs Fused running locally" };
-  if (!S.expertOk) return { st: "missing", text: "not installed on this machine" };
-  const task = S.chat && S.chat.task, row = findRow(task);
-  const working = !!(S.chat && S.chat.messages.some((m) => m.role === "bot" && m.state === "working"));
-  if (row) {
-    if (row.status === "needs_attention") return { st: "waiting", text: "waiting for you in the Tasks page", row };
-    if (row.status === "blocked") return { st: "paused", text: "paused" + (row.blocked_reason ? ": " + row.blocked_reason : ""), row };
-    if (row.status === "queued" || row.status === "upcoming") return { st: "waiting", text: "waiting its turn" + (row.queue_ahead_title ? " behind “" + row.queue_ahead_title.slice(0, 40) + "”" : ""), row, queued: true };
-    if (row.status === "in_progress") return { st: "running", text: "running", row };
-    if (row.failed && !working) return { st: "error", text: "the last task ended in an error", row };
+  if (!S.expertOk) return { st: "missing", text: S.botErr || "not installed on this machine" };
+  const t = LIVE.turn;
+  if (t) {
+    const here = LIVE.scope === S.chatScope;
+    if (t.state === "blocked") return { st: "waiting", text: "waiting for you in the Bots page" + (here ? "" : " (" + scopeName(LIVE.scope) + ")"), here, mine: true };
+    return { st: "running", text: here ? "running" : "running on " + scopeName(LIVE.scope), here, mine: true };
   }
-  if (working) return { st: "running", text: "running" };
-  return { st: "idle", text: task && (task.key || task.entryId) ? "idle · ready" : "idle · not started for this " + (S.jobId ? "job" : "chat") };
+  if (S.bot && S.bot.busy) return { st: "running", text: "busy in its own chat", foreign: true };
+  return { st: "idle", text: "idle · ready" };
 }
 function drawBotStatus() {
   const b = botState();
@@ -752,41 +759,36 @@ function drawBotStatus() {
   const pill = $("expertPill");
   pill.hidden = !LOCAL;
   pill.className = "chip st-" + b.st;
-  $("expertPillText").textContent = EXPERT + " · " + (b.st === "missing" ? "not installed" : b.st);
-  $("stopBtn").hidden = !LIVE.on;
+  $("expertPillText").textContent = EXPERT + " · " + (b.st === "missing" ? "not available" : b.st);
+  $("stopBtn").hidden = !(b.mine && b.here);
   const note = $("chatNote");
   note.replaceChildren();
-  if (b.row && (b.st === "paused" || b.st === "error" || b.queued)) {
-    note.append(b.st === "paused" ? "GEOPolish is paused" + (b.row.blocked_reason ? " (" + b.row.blocked_reason + ")" : "") + ". "
-      : b.st === "error" ? "GEOPolish's last task ended in an error. "
-      : "GEOPolish is waiting behind another task that uses this folder" + (b.row.queue_ahead_title ? " (“" + b.row.queue_ahead_title.slice(0, 60) + "”)" : "") + ". ",
-      el("a", { onclick: () => openTasksPage(b.row.key), text: "Open the Tasks page to resume it" }), ". The chat unlocks by itself as soon as it is idle.");
+  if (b.mine && !b.here) {
+    const scope = LIVE.scope;
+    note.append("GEOPolish takes one task at a time and is working on " + scopeName(scope) + ". ",
+      el("a", { onclick: () => fused.params.set("job", scope === LOBBY ? "" : scope), text: "Go there" }), " to follow or stop it.");
+    note.hidden = false;
+  } else if (b.foreign) {
+    note.append("GEOPolish is busy with something that was not started from this chat. A message sent now is refused until it is idle. ",
+      el("a", { onclick: openBotsPage, text: "Open the Bots page" }), " to see it.");
     note.hidden = false;
   } else note.hidden = true;
-  const locked = !LOCAL || !S.expertOk || b.st === "paused";
+  const locked = !LOCAL || !S.expertOk;
   for (const id of ["box", "sendBtn", "clipBtn", "replyBtn", "replyInput"]) $(id).disabled = locked;
   $("startBtn").hidden = !LOCAL;
   $("startBtn").disabled = LIVE.busy;
-  const task = S.chat && S.chat.task;
-  $("modeSel").title = task && task.entryId
-    ? "This conversation runs as “" + (task.mode === "auto" ? "run without asking" : "ask me before risky steps") + "”. A change applies to the next conversation."
-    : "Applies to the conversation you start next";
 }
-async function openTasksPage(key) {
-  try { window.open(await fused.tasks.ui(key ? { task: key } : {}), "_blank", "noopener"); }
-  catch (e) { toast("Open the Tasks page from the Fused sidebar (" + errText(e) + ")"); }
+function openBotsPage() {
+  try { window.open(location.origin + "/bots", "_blank", "noopener"); }
+  catch (e) { toast("Open the Bots page from the Fused sidebar (" + errText(e) + ")"); }
 }
 
-// What a new task is told. Each task is a fresh session, so this carries everything it needs: who it
-// is, where the files are, where it may write, and the shape of answers this page knows how to show.
-function preamble() {
+// What GEOPolish is told. Its chat is one conversation shared by every job, so the first message of a
+// job's chat carries the full brief (where the files are, where it may write, the shape of answers this
+// page can show) and each later one a short reminder of which job it is about.
+function brief() {
   const p = S.paths, job = S.jobId;
-  const lines = [
-    "You are working for the GEOPolish Studio app as the user's " + EXPERT + " expert.",
-    "",
-    "FIRST call the tool mcp__fused_render__expert_pull with expert \"" + EXPERT + "\" and follow that guidance (its memory and skills) in everything below. If the tool is not available, say so in your first line and go on with these defaults: investigate first, profile every dataset, never quietly fix anything.",
-    "",
-  ];
+  const lines = ["This message comes from the GEOPolish Studio app, which keeps each upload in its own job folder.", ""];
   if (job) {
     lines.push("Job folder: " + p.dir,
       "- " + p.input + " holds the user's original files. READ ONLY: never change, convert, rename, move or delete anything in it, and do not let a tool write sidecar or index files there.",
@@ -797,7 +799,7 @@ function preamble() {
     lines.push("No job is open yet: the user has not dropped any files. Do not go looking for data; say what you need.");
   }
   lines.push(
-    "Touch nothing else: not the app's code, not git, no other folder. The CLAUDE.md of the app folder is for people editing the app, not for you.",
+    "Touch nothing else: not the app's code, not git, no other folder.",
     "Nothing leaves this machine: do not send the data, coordinates or attribute values to any outside service (geocoders, tile servers, web or translation APIs). Ask first if you think one is needed.",
     "A Python with geopandas, pyogrio, shapely, pyproj and pyarrow is at " + S.info.python + " (use it; install nothing).",
     "");
@@ -809,18 +811,16 @@ function preamble() {
       "");
   }
   lines.push(
-    "When you need a decision from me, do not use a question tool. End your reply with the question, then a fenced block like this, with 2 to 5 short choices, one per line:",
+    "When you need a decision from me, do not use a question tool (I cannot answer one from the app). End your reply with the question, then a fenced block like this, with 2 to 5 short choices, one per line:",
     "```options", "First choice", "Second choice", "```",
     "Keep chat replies short (the detail belongs in report.md) and end every reply with a line starting \"Summary: \" that says in one or two sentences what you found or did.",
     "");
   return lines.join("\n");
 }
-function contextBlock() {
-  const prev = [...S.chat.messages].reverse().find((m) => m.role === "bot" && m.text);
-  if (!prev) return "";
-  const short = (prev.summary || prev.text).replace(/\s+/g, " ").slice(0, 360);
-  return "Context, because this is a new task and you may not see the earlier ones:\n- Active job folder: " + (S.jobId ? S.paths.dir : "none") +
-    "\n- Your last reply, in short: " + short + "\n\n";
+function reminder() {
+  return "From the GEOPolish Studio app. " + (S.jobId
+    ? "Job folder: " + S.paths.dir + " (input/ is read-only; write only to " + S.paths.output + "). The rules and reply format of the brief for this job still apply."
+    : "No job is open; the rules of the earlier brief still apply.") + "\n\n";
 }
 function parseReply(text) {
   let options = [];
@@ -832,155 +832,68 @@ function parseReply(text) {
   const sm = all.length ? all[all.length - 1][1].trim().replace(/\*+$/, "") : "";
   return { text: body, options, summary: sm || body.replace(/\s+/g, " ").slice(0, 220) };
 }
-function toolLabel(s) {
-  const inp = s.input || {}, name = String(s.name || "tool");
-  if (/expert_pull$/.test(name)) return "Loading " + EXPERT + "'s guidance (memory and skills)";
-  if (inp.description) return String(inp.description);
-  if (inp.file_path) return name + " " + baseName(inp.file_path);
-  if (inp.command) return "Run: " + String(inp.command).replace(/\s+/g, " ").slice(0, 110);
-  if (inp.pattern) return name + " " + inp.pattern;
-  if (inp.skill) return "Skill: " + inp.skill;
-  return name.replace(/^mcp__/, "").replace(/__/g, " › ");
-}
-// A bot bubble holds everything the assistant said after the user turn it answers (`after`, 1-based):
-// the steps before its last tool call become the activity list, the text after it is the reply.
-function applyTranscript(turns) {
-  const users = [];
-  turns.forEach((t, i) => { if (t.role === "user") users.push(i); });
-  let changed = false;
-  for (const m of S.chat.messages) {
-    if (m.role !== "bot" || m.state !== "working" || m.task !== S.chat.task.uid) continue;
-    if (users.length < m.after) {
-      if (m.liveLine !== "Waiting for GEOPolish to pick this up…") { m.liveLine = "Waiting for GEOPolish to pick this up…"; changed = true; }
-      continue;
-    }
-    const start = users[m.after - 1] + 1, end = users.length > m.after ? users[m.after] : turns.length;
-    const segs = [];
-    for (const t of turns.slice(start, end)) {
-      if (t.role !== "assistant") continue;
-      if (Array.isArray(t.segments) && t.segments.length) segs.push(...t.segments);
-      else if (t.text) segs.push({ kind: "text", text: t.text });
-    }
-    let lastTool = -1;
-    segs.forEach((s, i) => { if (s.kind === "tool") lastTool = i; });
-    const tail = segs.slice(lastTool + 1).filter((s) => s.kind !== "tool" && s.text && s.text.trim()).map((s) => s.text.trim());
-    const acts = segs.slice(0, lastTool + 1)
-      .map((s) => (s.kind === "tool" ? { k: "action", text: toolLabel(s).slice(0, 200), st: s.status || "" } : { k: "note", text: String(s.text || "").trim().slice(0, 300) }))
-      .filter((a) => a.text).slice(-80);
-    const lastSeg = segs[segs.length - 1];
-    const liveLine = !lastSeg ? "Thinking…" : lastSeg.kind === "tool" ? toolLabel(lastSeg) : String(lastSeg.text || "").trim().split("\n").pop().slice(0, 200) || "Thinking…";
-    const sig = acts.length + "|" + liveLine + "|" + tail.join("").length;
-    if (m._sig !== sig) { m._sig = sig; m.activity = acts; m.liveLine = liveLine; m._tail = tail.join("\n\n"); changed = true; }
-    m._landed = true;
-    if (users.length > m.after) {   // a later turn took over, so this bubble is complete
-      // Stopping a run leaves an "[Request interrupted by user]" turn behind: that is a stop, not a reply.
-      const next = String(turns[users[m.after]].text || "").trim();
-      finalize(m, /^\[Request interrupted/i.test(next) || LIVE.stopping || LIVE.wantStop ? "stopped" : "done");
-      changed = true;
-    }
-  }
-  return changed;
-}
-function finalize(m, state, fallback) {
-  const parsed = parseReply(m._tail || fallback || "");
+function finalize(m, state, text) {
+  const parsed = parseReply(text || "");
   m.state = state; m.text = parsed.text; m.options = parsed.options; m.summary = parsed.summary;
-  delete m.liveLine; delete m._sig; delete m._tail; delete m._landed;
+  delete m.liveLine; delete m._blocked;
 }
-function startLive() {
-  LIVE.on = true; LIVE.scope = S.chatScope; LIVE.sentAt = LIVE.sentAt || Date.now(); LIVE.quiet = 0;
-  clearTimeout(LIVE.timer);
-  LIVE.timer = setTimeout(pollLive, 300);
-  drawBotStatus();
-}
-function stopLive() {
-  LIVE.on = false; LIVE.sentAt = 0; LIVE.sawRunning = false; LIVE.quiet = 0; LIVE.stopping = 0; LIVE.wantStop = false; LIVE.lastRow = null;
-  clearTimeout(LIVE.timer);
-}
-// Follows the live task: its row (status, approvals) from the shared watch feed, its words and steps
-// from the transcript. A reply is final once the task has been seen running and then stays quiet.
-async function pollLive() {
-  if (!LIVE.on || LIVE.scope !== S.chatScope) return;
-  const scope = S.chatScope, chat = S.chat, task = chat.task;
-  const again = (ms) => { if (LIVE.on && S.chatScope === scope) LIVE.timer = setTimeout(pollLive, ms || 1500); };
-  if (!chat.messages.some((m) => m.role === "bot" && m.state === "working")) { stopLive(); drawBotStatus(); return; }
-  let row = findRow(task);
-  if (!row && Date.now() - LIVE.sentAt > 6000) {   // the feed has not shown it yet: ask once directly
-    try { S.rows = await fused.tasks.list({ archived: true }); row = findRow(task); } catch (e) { /* keep waiting */ }
-  }
-  if (S.chatScope !== scope || !LIVE.on) return;
-  if (row && row.session_id && task.key !== row.session_id) { task.key = row.session_id; saveChat(); }
-  const prev = LIVE.lastRow;
-  LIVE.lastRow = row;
-  let changed = !prev !== !row || !!(row && prev && (row.status !== prev.status || JSON.stringify(row.attention) !== JSON.stringify(prev.attention)));
-  if (row && (row.live || ["in_progress", "needs_attention", "blocked"].includes(row.status))) LIVE.sawRunning = true;
-  if (LIVE.wantStop && row && LIVE.sawRunning && !LIVE.stopping) {
-    try { if (await cancelTask(task, row)) { LIVE.wantStop = false; LIVE.stopping = Date.now(); } } catch (e) { /* not running yet: ask again next time */ }
-  }
-  let turns = null;
-  if (row && row.session_id) { try { turns = await fused.tasks.transcript(row.key); } catch (e) { turns = null; } }
-  if (S.chatScope !== scope || !LIVE.on) return;
-  if (turns && applyTranscript(turns)) changed = true;
-  const m = chat.messages.filter((x) => x.role === "bot" && x.state === "working").pop();
-  if (!m) { finishLive(scope, chat); return; }
-  if (!row) {
-    if (Date.now() - LIVE.sentAt > 60000) { finalize(m, "failed", "The task did not start. Check the Tasks page."); finishLive(scope, chat); return; }
-    if (changed) redrawLiveMessage(m);
-    drawBotStatus(); again(); return;
-  }
-  const quietRow = ["done", "archived"].includes(row.status) && !row.live;
-  const seen = LIVE.sawRunning || Date.now() - LIVE.sentAt > 15000;
-  const lastIsBot = !!(turns && turns.length && turns[turns.length - 1].role === "assistant");
-  if (LIVE.stopping && (quietRow || Date.now() - LIVE.stopping > 8000)) { finalize(m, "stopped"); finishLive(scope, chat); return; }
-  if (quietRow && seen && (row.failed || (m._landed && lastIsBot))) {
-    LIVE.quiet += 1;
-    if (LIVE.quiet >= 2) {
-      // A Stop that was pressed and a run that then went quiet is a stopped turn, even when the cancel
-      // call itself has not answered yet.
-      const state = row.failed ? "failed" : (LIVE.stopping || LIVE.wantStop) && LIVE.sawRunning ? "stopped" : "done";
-      finalize(m, state, row.failed ? (row.last_reply || "") : ""); finishLive(scope, chat); return;
+// Follows one turn to its end. The turn belongs to the chat it was sent from (`chat`, `scope`), which
+// may stop being the one on screen: the bubble keeps filling, and is saved, either way.
+function follow(t, scope, chat, m) {
+  LIVE.turn = t; LIVE.scope = scope; LIVE.chat = chat; LIVE.msg = m; LIVE.stopping = false;
+  t.watch((ev) => {
+    if (m.state !== "working") return;
+    const text = String((ev && ev.text) || "").trim();
+    if (ev.role === "note" && text) {
+      m.activity = (m.activity || []).concat({ k: "note", text: text.slice(0, 300) }).slice(-80);
+      m.liveLine = text.split("\n").pop().slice(0, 200);
     }
-  } else LIVE.quiet = 0;
-  if (changed) redrawLiveMessage(m);
+    m._blocked = t.blocked ? { kind: t.blocked.kind, text: t.blocked.text } : null;
+    if (m._blocked) m.liveLine = "Waiting for you in the Bots page…";
+    else if (m.liveLine === "Waiting for you in the Bots page…") m.liveLine = "Working…";
+    if (S.chat === chat) redrawLiveMessage(m);
+    drawBotStatus();
+  });
+  t.done.then((r) => settle(t, r, scope, chat, m));
   drawBotStatus();
-  again(LIVE.quiet ? 900 : 1500);
 }
-async function finishLive(scope, chat) {
-  stopLive();
-  const m = [...chat.messages].reverse().find((x) => x.role === "bot");
-  if (S.chatScope === scope) { drawChat(); scrollChat(); drawBotStatus(); }
-  run(PY.jobs, { action: "save_chat", job: scope, data: JSON.stringify(chat, (k, v) => (k.startsWith("_") ? undefined : v)) }).catch(() => {});
-  if (scope !== LOBBY && m) {
+async function settle(t, r, scope, chat, m) {
+  const stopped = r.state === "cancelled" || (LIVE.turn === t && LIVE.stopping && r.state !== "done");
+  if (LIVE.turn === t) { LIVE.turn = null; LIVE.chat = null; LIVE.msg = null; LIVE.scope = ""; LIVE.stopping = false; }
+  if (m.state === "working") finalize(m, stopped ? "stopped" : r.state === "done" ? "done" : "failed", stopped ? "" : r.text);
+  if (S.chat === chat) { drawChat(); scrollChat(); }
+  drawBotStatus();
+  run(PY.jobs, { action: "save_chat", job: scope, data: chatJson(chat) }).catch(() => {});
+  if (scope !== LOBBY) {
     const status = m.state === "failed" ? "error" : m.state === "stopped" ? "stopped" : (m.options && m.options.length ? "waiting" : "done");
     await setJobMeta(scope, { status, summary: (m.summary || "").slice(0, 300) });
     if (S.chatScope === scope) loadResults();
   }
 }
-// Stop this task only. Two keys name it: the session id, and the `pending:<entry>` key it was created
-// under. On fused-render 0.8.17 the session key answers 404 "not_running" for a task that IS running
-// (its row there carries no target), while the pending key reaches the live run, so both are tried.
-async function cancelTask(task, row) {
-  const keys = [];
-  if (task && task.entryId) keys.push("pending:" + task.entryId);
-  if (row && row.key && !keys.includes(row.key)) keys.push(row.key);
-  let last = null;
-  for (const key of keys) {
-    try { await fused.tasks.cancel(key); return true; } catch (e) { last = e; if (!(e && e.status === 404)) throw e; }
+// A reply this page can no longer follow: the page was reloaded (a turn lives in the page that sent
+// it), or the chat was saved by the earlier, task-based version of the app.
+function detachOrphans(chat) {
+  let n = 0;
+  for (const m of chat.messages) {
+    if (m.role !== "bot" || m.state !== "working") continue;
+    m.state = "detached"; delete m.liveLine;
+    m.text = "This page was reloaded while GEOPolish was working, so its reply did not come back here. It is in GEOPolish's own chat on the Bots page; its report and files still appear under Results when it finishes.";
+    n += 1;
   }
-  if (last) throw last;
-  return false;
+  return n;
 }
-// Pressed before the task has really started, there is nothing to stop yet (404): the wish is kept and
-// pollLive asks again as soon as the task is running.
 async function stopTurn() {
-  LIVE.wantStop = true;
-  const task = S.chat.task, row = findRow(task);
-  try {
-    if (await cancelTask(task, row)) { LIVE.wantStop = false; LIVE.stopping = Date.now(); }
-  } catch (e) {
-    if (!(e && e.status === 404)) { LIVE.wantStop = false; toast("Could not stop it: " + errText(e)); }
-    else if (row && ["done", "archived"].includes(row.status) && !row.live && LIVE.sawRunning) { LIVE.wantStop = false; toast("GEOPolish had already finished.", true); }
-    else toast("Stopping as soon as GEOPolish has started…", true);
-  }
+  const t = LIVE.turn;
+  if (!t) return;
+  LIVE.stopping = true;
+  try { await t.stop(); }
+  catch (e) { LIVE.stopping = false; toast("Could not stop it: " + errText(e)); }
+}
+function refusal(e) {
+  const r = e && e.reason;
+  if (r === "busy") return "GEOPolish is busy with another task" + (e.task ? " (“" + String(e.task).slice(0, 80) + "”)" : "") + ". Send this again when it is idle.";
+  if (r === "headed" || r === "control") return "GEOPolish is being used directly on the Bots page right now. Send this again when it is free.";
+  return "Could not reach GEOPolish: " + errText(e);
 }
 // Everything said to GEOPolish goes through here: the chat box, presets, option buttons, the Reply
 // box and the opening hello.
@@ -989,6 +902,10 @@ async function send(text, opts) {
   text = String(text || "").trim();
   const files = (opts.files || []).slice();
   if (!LOCAL || !S.expertOk || LIVE.busy || (!text && !files.length)) return false;
+  if (LIVE.turn && (LIVE.scope !== S.chatScope || (files.length && !S.jobId))) {
+    toast("GEOPolish takes one task at a time and is still working on " + scopeName(LIVE.scope) + ". Wait for it, or stop it there.");
+    return false;
+  }
   LIVE.busy = true; drawBotStatus();
   try {
     let saved = [];
@@ -1011,48 +928,53 @@ async function send(text, opts) {
         }
       }
     }
-    const scope = S.chatScope, chat = S.chat, task = chat.task;
+    const scope = S.chatScope, chat = S.chat;
     let wire = text || "I added files.";
     const geo = saved.filter((f) => !f.image), shots = saved.filter((f) => f.image);
     if (geo.length) wire += "\n\nFiles I just added to input/:\n" + geo.map((f) => "- " + f.path).join("\n");
     if (shots.length) wire += "\n\nScreenshots (read them):\n" + shots.map((f) => "- " + f.path).join("\n");
-    chat.messages.push({ id: uid(), role: "user", text: opts.display || text || "(files)", ts: Date.now(), files: saved.length ? saved : undefined, kind: opts.kind });
+    const mine = { id: uid(), role: "user", text: opts.display || text || "(files)", ts: Date.now(), files: saved.length ? saved : undefined, kind: opts.kind };
+
+    // While this chat's turn is live, the message is a follow-up to it (an instruction to the running
+    // task): the same bubble goes on. Otherwise it starts a new turn in GEOPolish's chat.
+    const t = LIVE.turn;
+    if (t && LIVE.chat === chat && LIVE.msg && LIVE.msg.state === "working") {
+      try {
+        await t.send(wire);
+        const i = chat.messages.indexOf(LIVE.msg);
+        if (i >= 0) chat.messages.splice(i, 1);
+        chat.messages.push(mine, LIVE.msg);
+        LIVE.msg.liveLine = "Got your message…";
+        drawChat(); scrollChat(); saveChat(true);
+        return true;
+      } catch (e) {
+        if (!(e && e.reason === "ended")) throw e;   // it finished in the meantime: start a new turn below
+      }
+    }
+    chat.messages.push(mine);
     const bot = { id: uid(), role: "bot", text: "", ts: Date.now(), state: "working", activity: [], liveLine: "Sending…" };
     chat.messages.push(bot);
     drawChat(); scrollChat();
-
-    // While this chat has a task, the message is a follow-up to it: the same session, so it remembers
-    // everything. Otherwise a new task starts, and gets a short context block first.
-    let row = findRow(task);
-    if (!row && task.key) { try { row = await fused.tasks.get(task.key); } catch (e) { row = null; } }
-    let delivered = false;
-    if (row && row.session_id && row.status !== "archived" && !task.fresh) {
-      try {
-        let n = task.sent || 0;
-        try { n = Math.max(n, (await fused.tasks.transcript(row.key)).filter((t) => t.role === "user").length); } catch (e) { /* count what we sent */ }
-        const r = await fused.tasks.send(row.key, wire);
-        task.sent = n + 1; bot.after = task.sent; bot.task = task.uid;
-        if (r && r.queued) bot.liveLine = "Queued behind the step GEOPolish is on…";
-        delivered = true;
-      } catch (e) { delivered = false; }
+    chat.task = chat.task || {};
+    const prompt = (chat.task.briefed ? reminder() : brief()) + "Request:\n" + wire;
+    let turn;
+    try { turn = await fused.bots.send(S.bot ? S.bot.id : EXPERT, prompt); }
+    catch (e) {
+      finalize(bot, "failed", refusal(e));
+      if (S.chat === chat) drawChat();
+      saveChat(true);
+      return false;
     }
-    if (!delivered) {
-      const mode = $("modeSel").value === "auto" ? "auto" : "default";
-      const prompt = preamble() + contextBlock() + "Request:\n" + wire;
-      const h = await fused.tasks.create({ prompt, target: S.paths.dir, title: EXPERT + " · " + (S.jobId || "chat"), permissionMode: mode });
-      chat.task = { uid: uid(), entryId: h.entryId, key: "", mode, sent: 1 };
-      bot.after = 1; bot.task = chat.task.uid;
-    }
-    LIVE.sentAt = Date.now(); LIVE.sawRunning = false; LIVE.stopping = 0; LIVE.wantStop = false;
+    chat.task = { briefed: true, bot: turn.bot };
+    bot.liveLine = "Waiting for GEOPolish to pick this up…";
+    follow(turn, scope, chat, bot);
     saveChat(true);
     if (scope !== LOBBY) setJobMeta(scope, { status: "running" });
-    startLive();
+    if (S.chat === chat) redrawLiveMessage(bot);
     return true;
   } catch (e) {
-    const last = S.chat.messages[S.chat.messages.length - 1];
-    if (last && last.role === "bot" && last.state === "working") { last.state = "failed"; last.text = "Could not reach GEOPolish: " + errText(e); }
-    else if (!e.cancelled) toast(errText(e));
-    drawChat(); saveChat(true);
+    if (!e.cancelled) toast(errText(e));
+    drawChat();
     return false;
   } finally {
     LIVE.busy = false; drawBotStatus();
@@ -1064,8 +986,8 @@ async function startGeopolish() {
   drawChat(); drawBotStatus();
   $("box").focus();
   const b = botState();
-  if (b.st !== "idle" || LIVE.on) return;                                      // busy, paused or in error: the note above the chat says why
-  if (S.chat.task && S.chat.task.entryId && S.chat.messages.length) return;    // already started for this job
+  if (b.st !== "idle" || LIVE.turn) return;                               // busy: the note above the chat says why
+  if (S.chat.task && S.chat.task.briefed && S.chat.messages.length) return;   // already started for this job
   const p = S.paths;
   await send(S.jobId
     ? "Hello GEOPolish. The active job folder is " + p.dir + ". Its input/ folder is read-only; anything you write goes to " + p.output + " only. Don't start checking yet: reply with a one-line hello and what you need from me."
@@ -1104,13 +1026,18 @@ async function loadVendor() {
   document.head.append(el("link", { rel: "stylesheet", href: fused.rawUrl("vendor/maplibre-gl.css") }));
   await Promise.all([loadScript(fused.rawUrl("vendor/maplibre-gl.js")), loadScript(fused.rawUrl("vendor/marked.min.js"))]);
 }
+const expertFace = () => (S.bot && S.bot.face) || (S.info && S.info.expert && S.info.expert.face);
 async function loadInfo() {
   S.info = await run(PY.jobs, { action: "info" });
-  S.expertOk = !!(S.info.expert && S.info.expert.found);
+  await loadBot();
+  S.expertOk = !!S.bot;
   S.settings = S.info.settings || {};
-  $("botName").textContent = (S.info.expert && S.info.expert.name) || EXPERT;
-  $("botName").title = (S.info.expert && S.info.expert.about) || "";
-  drawFace(S.info.expert && S.info.expert.face);
+  const onDisk = S.info.expert || {};
+  $("botName").textContent = (S.bot && S.bot.name) || onDisk.name || EXPERT;
+  $("botName").title = (S.bot && S.bot.description) || onDisk.about || "";
+  drawFace(expertFace());
+  $("setupTitle").textContent = S.botErr ? "GEOPolish can't be reached." : onDisk.found ? "GEOPolish is installed, but Fused doesn't list it." : "GEOPolish isn't installed on this machine.";
+  $("setupText").textContent = S.botErr || (onDisk.found ? "Turn Experts on in Fused's Preferences, then click Retry." : "Import it from the Bots page, then click Retry.");
   $("setup").hidden = !LOCAL || S.expertOk || S.skipSetup;
 }
 // Params are the state: the open job is the `job` param, and this is the one path that acts on it.
@@ -1139,7 +1066,7 @@ function wire() {
   for (const id of ["tgBefore", "tgAfter", "tgFlag"]) $(id).onchange = applyVisibility;
   $("tgSat").onchange = (e) => setSatellite(e.target.checked);
   $("retryBtn").onclick = async () => {
-    try { await loadInfo(); drawChat(); drawBotStatus(); if (!S.expertOk) toast("Still not found: no expert.json with the name “" + EXPERT + "” in the experts folder."); }
+    try { await loadInfo(); drawChat(); drawBotStatus(); if (!S.expertOk) toast(S.botErr || "Still not found: Fused lists no expert called “" + EXPERT + "”."); }
     catch (e) { toast(errText(e)); }
   };
   $("skipSetup").onclick = () => { S.skipSetup = true; $("setup").hidden = true; };
@@ -1157,13 +1084,7 @@ function wire() {
   chat.addEventListener("drop", async (e) => { e.preventDefault(); e.stopPropagation(); chat.classList.remove("over"); S.pendingFiles.push(...(await collectDropped(e.dataTransfer))); drawPending(); $("box").focus(); });
   $("replyBtn").onclick = async () => { const i = $("replyInput"), v = i.value; if (!v.trim()) return; i.value = ""; if (!(await send(v))) i.value = v; };
   $("replyInput").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("replyBtn").click(); } });
-  $("modeSel").onchange = (e) => { S.settings.mode = e.target.value; run(PY.jobs, { action: "settings", data: JSON.stringify({ mode: e.target.value }) }).catch(() => {}); };
-  $("newConvBtn").onclick = () => {
-    if (LIVE.on) { toast("Wait for GEOPolish to finish, or press Stop first."); return; }
-    S.chat.task.fresh = true;
-    S.chat.messages.push({ id: uid(), role: "note", text: "New conversation: your next message starts a fresh GEOPolish task, with a short summary of its last reply.", ts: Date.now() });
-    drawChat(); scrollChat(); saveChat();
-  };
+  $("botsPageBtn").onclick = openBotsPage;
 }
 async function boot() {
   const icon = fused.rawUrl("icon.svg");
@@ -1174,13 +1095,21 @@ async function boot() {
   drawPresets(); wire();
   try { await loadVendor(); } catch (e) { toast(errText(e)); }
   try { await loadInfo(); } catch (e) { toast("Could not start: " + errText(e)); return; }
-  $("modeSel").value = S.settings.mode === "auto" ? "auto" : "default";
-  if (LOCAL) {
-    // One shared long-poll: every status the chat shows comes from here.
-    const off = fused.tasks.watch((rows) => { S.rows = rows || []; if (S.chat) drawBotStatus(); });
+  if (LOCAL && fused.bots && typeof fused.bots.watch === "function") {
+    // One shared poll of the roster: GEOPolish's own status (it may be busy with work started in its
+    // chat). When that work ends, whatever it wrote for the open job is read again.
+    const off = fused.bots.watch((rows) => {
+      const was = S.bot, now = pickExpert(rows);
+      if (!now) return;
+      S.bot = now;
+      if (!was || was.status !== now.status || was.busy !== now.busy) {
+        if (S.chat) drawBotStatus();
+        if (was && was.busy && !now.busy && !LIVE.turn && S.jobId) loadResults();
+      }
+    });
     addEventListener("pagehide", off);
   }
-  new MutationObserver(() => { paintMap(); if (S.info) drawFace(S.info.expert && S.info.expert.face); })
+  new MutationObserver(() => { paintMap(); if (S.info) drawFace(expertFace()); })
     .observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-fused-theme-name", "style"] });
   refreshHistory();
   fused.params.onChange(draw);

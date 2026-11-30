@@ -177,7 +177,6 @@
   .pending:empty { display: none; }
   .pending .chip button { border: 0; background: none; cursor: pointer; color: var(--muted); padding: 0 0 0 2px; }
   .mode { font-size: 11.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
-  .mode select { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 1px 4px; font-size: 11.5px; }
 
   /* overlays */
   .setup { position: fixed; inset: 0; background: var(--bg); display: flex; align-items: center; justify-content: center; z-index: 30; padding: 24px; }
@@ -303,12 +302,8 @@
           <textarea id="box" rows="1" placeholder="Message GEOPolish…" title="Enter sends, Shift+Enter adds a line"></textarea>
           <button id="sendBtn" class="iconbtn" title="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg></button>
         </div>
-        <div class="mode"><span>Approvals:</span>
-          <select id="modeSel">
-            <option value="default">ask me before risky steps</option>
-            <option value="auto">run without asking</option>
-          </select>
-          <span class="grow"></span><a id="newConvBtn" title="Start a fresh GEOPolish task for this job on your next message">New conversation</a>
+        <div class="mode"><span title="Approvals and questions it raises are answered there">GEOPolish answers from its own chat, with that chat's approval settings.</span>
+          <span class="grow"></span><a id="botsPageBtn">Bots page</a>
         </div>
       </div>
     </aside>
@@ -318,8 +313,8 @@
 <div id="setup" class="setup" hidden>
   <div class="card box">
     <img alt="" id="setupIcon" />
-    <h2>GEOPolish isn't installed on this machine.</h2>
-    <p>Import it from the Bots page, then click Retry.</p>
+    <h2 id="setupTitle">GEOPolish isn't installed on this machine.</h2>
+    <p id="setupText">Import it from the Bots page, then click Retry.</p>
     <button id="retryBtn" class="btn primary">Retry</button>
     <p class="skip"><a id="skipSetup">Continue without GEOPolish (drop zone and quick look only)</a></p>
   </div>

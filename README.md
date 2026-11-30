@@ -43,7 +43,7 @@ people drop in is never shared along with the app.
 
 ## What leaves the machine
 
-- The messages you send to GEOPolish (it runs as a Claude task on this machine, in the job folder).
+- The messages you send to GEOPolish (it runs as an expert on this machine, in its own chat).
   Files are not attached to them; the message gives their paths.
 - Satellite tiles from Esri, only while "Satellite basemap" is ticked. The tile server then sees the
   area on screen.
@@ -52,8 +52,11 @@ Nothing else. The map library and the Markdown renderer are bundled in `vendor/`
 
 ## How GEOPolish is reached
 
-GEOPolish is an expert, not a browser bot, so the app talks to it through Fused's task API: it starts a
-Claude task in the job folder that first loads GEOPolish's memory and skills, then follows them.
-Approvals and questions it raises as cards are answered in the Tasks page; the chat says so when one is
-waiting. "Approvals" under the chat box chooses whether a new conversation asks before risky steps
-(the default) or runs without asking.
+GEOPolish is an expert, and the app talks to it through `fused.bots`: it finds the roster row of kind
+"expert" called GEOPolish and sends each message into GEOPolish's own chat, marked as from this app.
+That chat is one conversation shared by every job, so the first message of a job carries the full
+brief and later ones a short reminder of which job they are about. GEOPolish takes one task at a time.
+Approvals and questions it raises as cards are answered in its chat on the Bots page, with that chat's
+settings; this chat says so when one is waiting. A reply is followed by the page that sent the message:
+reload the page mid-reply and the reply stays in GEOPolish's chat, while its report and files still
+show under Results.
